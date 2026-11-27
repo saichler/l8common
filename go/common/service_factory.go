@@ -252,7 +252,8 @@ func PostEntity(serviceName string, serviceArea byte, entity interface{}, vnic i
 // GetEntitiesByQuery retrieves multiple entities using an L8Query string.
 // Use this when you need a WHERE clause (e.g., "select * from Alarm where State=1").
 // For simple all-or-filter retrieval, use GetEntities instead.
-// Returns []interface{} — caller must type-assert each element.
+// Returns []interface{} without nil entries (an empty result is an empty
+// slice) — caller must type-assert each element.
 func GetEntitiesByQuery(serviceName string, serviceArea byte, query string, vnic ifs.IVNic) ([]interface{}, error) {
 	handler, ok := ServiceHandler(serviceName, serviceArea, vnic)
 	if ok {
@@ -264,14 +265,14 @@ func GetEntitiesByQuery(serviceName string, serviceArea byte, query string, vnic
 		if resp.Error() != nil {
 			return nil, resp.Error()
 		}
-		return resp.Elements(), nil
+		return filterNilElements(resp.Elements()), nil
 	}
 	q := &l8api.L8Query{Text: query}
 	resp := vnic.Request("", serviceName, serviceArea, ifs.GET, q, 30)
 	if resp.Error() != nil {
 		return nil, resp.Error()
 	}
-	return resp.Elements(), nil
+	return filterNilElements(resp.Elements()), nil
 }
 
 // EntityExists checks if any entity matching the filter already exists.
