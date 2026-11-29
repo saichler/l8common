@@ -52,8 +52,20 @@ func NewOrmSLA(serviceName string, serviceArea byte, primaryKey string, callback
 
 // ActivateService does what the SLA cannot describe on its own: it opens the
 // service's database, attaches the Postgres plugin, registers the standard
-// REST surface and activates the service.
+// REST surface and activates the service, with the ORM's in-memory cache on.
 func ActivateService(sla *ifs.ServiceLevelAgreement, creds, dbname string, vnic ifs.IVNic) {
+	activateService(sla, creds, dbname, vnic, true)
+}
+
+// ActivateServiceNoCache is ActivateService with the ORM's in-memory cache
+// off: every read and write goes to the database, and the ORM does not send
+// its change notifications (it sends them only with the cache on). For
+// services that are pure persistence, whose data is cached by their owner.
+func ActivateServiceNoCache(sla *ifs.ServiceLevelAgreement, creds, dbname string, vnic ifs.IVNic) {
+	activateService(sla, creds, dbname, vnic, false)
+}
+
+func activateService(sla *ifs.ServiceLevelAgreement, creds, dbname string, vnic ifs.IVNic, enableCache bool) {
 	if len(sla.PrimaryKeys()) == 0 {
 		panic(fmt.Sprintf("service %s (area %d): PrimaryKey is required", sla.ServiceName(), sla.ServiceArea()))
 	}
@@ -84,7 +96,7 @@ func ActivateService(sla *ifs.ServiceLevelAgreement, creds, dbname string, vnic 
 		panic("Did not find credentials " + creds + " or db " + dbname + ":" + err.Error())
 	}
 	db := OpenDBConection(dbname, user, pass, port)
-	sla.SetArgs(postgres.NewPostgres(db, vnic.Resources()), true)
+	sla.SetArgs(postgres.NewPostgres(db, vnic.Resources()), enableCache)
 
 	// The SLA holds these as interface{}; the REST surface needs the protos.
 	serviceItem, ok := sla.ServiceItem().(proto.Message)
