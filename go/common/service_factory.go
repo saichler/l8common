@@ -54,7 +54,7 @@ func NewOrmSLA(serviceName string, serviceArea byte, primaryKey string, callback
 // service's database, attaches the Postgres plugin, registers the standard
 // REST surface and activates the service, with the ORM's in-memory cache on.
 func ActivateService(sla *ifs.ServiceLevelAgreement, creds, dbname string, vnic ifs.IVNic) {
-	activateService(sla, creds, dbname, vnic, true)
+	activateService(sla, creds, dbname, dbname, vnic, true)
 }
 
 // ActivateServiceNoCache is ActivateService with the ORM's in-memory cache
@@ -62,10 +62,19 @@ func ActivateService(sla *ifs.ServiceLevelAgreement, creds, dbname string, vnic 
 // its change notifications (it sends them only with the cache on). For
 // services that are pure persistence, whose data is cached by their owner.
 func ActivateServiceNoCache(sla *ifs.ServiceLevelAgreement, creds, dbname string, vnic ifs.IVNic) {
-	activateService(sla, creds, dbname, vnic, false)
+	activateService(sla, creds, dbname, dbname, vnic, false)
 }
 
-func activateService(sla *ifs.ServiceLevelAgreement, creds, dbname string, vnic ifs.IVNic, enableCache bool) {
+// ActivateServiceNoCacheDb is ActivateServiceNoCache with the login and the
+// database named separately: the credentials are found by login, and the
+// service opens the database dbname. For services with one database per
+// replica that all use the same login.
+func ActivateServiceNoCacheDb(sla *ifs.ServiceLevelAgreement, creds, login, dbname string, vnic ifs.IVNic) {
+	activateService(sla, creds, login, dbname, vnic, false)
+}
+
+// activateService finds the credentials by login and opens the database dbname.
+func activateService(sla *ifs.ServiceLevelAgreement, creds, login, dbname string, vnic ifs.IVNic, enableCache bool) {
 	if len(sla.PrimaryKeys()) == 0 {
 		panic(fmt.Sprintf("service %s (area %d): PrimaryKey is required", sla.ServiceName(), sla.ServiceArea()))
 	}
@@ -91,9 +100,9 @@ func activateService(sla *ifs.ServiceLevelAgreement, creds, dbname string, vnic 
 		}
 	}
 
-	_, user, pass, port, err := vnic.Resources().Security().Credential(creds, dbname, vnic.Resources())
+	_, user, pass, port, err := vnic.Resources().Security().Credential(creds, login, vnic.Resources())
 	if err != nil {
-		panic("Did not find credentials " + creds + " or db " + dbname + ":" + err.Error())
+		panic("Did not find credentials " + creds + " or login " + login + ":" + err.Error())
 	}
 	db := OpenDBConection(dbname, user, pass, port)
 	sla.SetArgs(postgres.NewPostgres(db, vnic.Resources()), enableCache)
