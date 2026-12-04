@@ -21,7 +21,17 @@ import (
 // RegisterType registers a type and its list wrapper with the introspector and registry.
 // typeInstance should be a pointer to the entity (e.g., new(MyType)).
 // listInstance should be a pointer to the list wrapper (e.g., new(MyTypeList)).
+// pkField "" keeps the primary key the model declares in its .proto. A
+// pkField that differs from the model's key panics.
 func RegisterType(resources ifs.IResources, typeInstance interface{}, listInstance interface{}, pkField string) {
-	resources.Introspector().Decorators().AddPrimaryKeyDecorator(typeInstance, pkField)
+	var err error
+	if pkField == "" {
+		err = resources.Introspector().Decorators().AddPrimaryKeyDecorator(typeInstance)
+	} else {
+		err = resources.Introspector().Decorators().AddPrimaryKeyDecorator(typeInstance, pkField)
+	}
+	if err != nil {
+		panic("RegisterType: " + err.Error())
+	}
 	resources.Registry().Register(listInstance)
 }

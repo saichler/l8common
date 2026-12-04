@@ -22,6 +22,7 @@ import (
 	"github.com/saichler/l8srlz/go/serialize/object"
 	"github.com/saichler/l8types/go/ifs"
 	"github.com/saichler/l8types/go/types/l8api"
+	"github.com/saichler/l8types/go/types/l8reflect"
 	"github.com/saichler/l8types/go/types/l8web"
 	"github.com/saichler/l8utils/go/utils/web"
 	"google.golang.org/protobuf/proto"
@@ -42,7 +43,10 @@ func NewOrmSLA(serviceName string, serviceArea byte, primaryKey string, callback
 	sla := ifs.NewServiceLevelAgreement(&persist.OrmService{}, serviceName, serviceArea, true, callback)
 	sla.SetServiceItem(serviceItem)
 	sla.SetServiceItemList(serviceItemList)
-	sla.SetPrimaryKeys(primaryKey)
+	// "" leaves the key to the model (its .proto declares it).
+	if primaryKey != "" {
+		sla.SetPrimaryKeys(primaryKey)
+	}
 	sla.SetTransactional(true)
 	sla.SetReplication(true)
 	sla.SetReplicationCount(3)
@@ -75,30 +79,14 @@ func ActivateServiceNoCacheDb(sla *ifs.ServiceLevelAgreement, creds, login, dbna
 
 // activateService finds the credentials by login and opens the database dbname.
 func activateService(sla *ifs.ServiceLevelAgreement, creds, login, dbname string, vnic ifs.IVNic, enableCache bool) {
-	if len(sla.PrimaryKeys()) == 0 {
-		panic(fmt.Sprintf("service %s (area %d): PrimaryKey is required", sla.ServiceName(), sla.ServiceArea()))
-	}
-
 	// Register the primary key with the INTROSPECTOR as well as the SLA.
 	//
-	// The ORM reads the primary key off the SLA, so persistence worked without
-	// this. But everything that resolves a type's identity through the
-	// introspector needs a Primary decorator, and on a backend node nothing
-	// else registers one -- RegisterType/AddPrimaryKeyDecorator is only called
-	// on the UI node. The visible consequence was that NewValidation could not
-	// derive its auto-id setter, so POST never generated an id and every
-	// service whose callback does Require("<Pk>Id") rejected every create with
-	// "<Pk>Id is required". Only services that also called GenerateID
-	// explicitly could be created at all; the mock generator never noticed
-	// because it supplies its own ids.
-	if intro := vnic.Resources().Introspector(); intro != nil {
-		if item, ok := sla.ServiceItem().(proto.Message); ok {
-			if err := intro.Decorators().AddPrimaryKeyDecorator(item, sla.PrimaryKeys()...); err != nil {
-				panic(fmt.Sprintf("service %s (area %d): could not register primary key %v: %s",
-					sla.ServiceName(), sla.ServiceArea(), sla.PrimaryKeys(), err.Error()))
-			}
-		}
-	}
+	// Everything that resolves a type's identity through the introspector
+	// needs a Primary decorator, e.g. NewValidation derives its auto-id setter
+	// from it, so POST generates an id. The key is declared in the model's
+	// .proto, or given by the SLA; when both give it they must agree. A
+	// service with no primary key from either does not start.
+	registerPrimaryKey(sla, vnic)
 
 	_, user, pass, port, err := vnic.Resources().Security().Credential(creds, login, vnic.Resources())
 	if err != nil {
@@ -127,6 +115,25 @@ func activateService(sla *ifs.ServiceLevelAgreement, creds, login, dbname string
 	sla.SetWebService(ws)
 
 	vnic.Resources().Services().Activate(sla, vnic)
+}
+
+// registerPrimaryKey gives the service item the SLA's primary key, and panics
+// when the model and the SLA disagree, or neither has a primary key.
+func registerPrimaryKey(sla *ifs.ServiceLevelAgreement, vnic ifs.IVNic) {
+	decorators := vnic.Resources().Introspector().Decorators()
+	if err := decorators.AddPrimaryKeyDecorator(sla.ServiceItem(), sla.PrimaryKeys()...); err != nil {
+		panic(fmt.Sprintf("service %s (area %d): could not register primary key %v: %s",
+			sla.ServiceName(), sla.ServiceArea(), sla.PrimaryKeys(), err.Error()))
+	}
+	node, _, err := decorators.NodeFor(sla.ServiceItem())
+	if err != nil {
+		panic(fmt.Sprintf("service %s (area %d): %s", sla.ServiceName(), sla.ServiceArea(), err.Error()))
+	}
+	fields, err := decorators.Fields(node, l8reflect.L8DecoratorType_Primary)
+	if err != nil || len(fields) == 0 || fields[0] == "" {
+		panic(fmt.Sprintf("service %s (area %d): PrimaryKey is required, in the model or the SLA",
+			sla.ServiceName(), sla.ServiceArea()))
+	}
 }
 
 // ServiceHandler returns the service handler for the given service.
